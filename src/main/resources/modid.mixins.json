@@ -1,0 +1,14 @@
+{
+	"required": true,
+	"package": "com.example.mixin",
+	"compatibilityLevel": "${java_compat}",
+	"mixins": [
+		"BiomeManagerAccessor"${extra_mixins}
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

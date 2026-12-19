@@ -1,0 +1,52 @@
+pluginManagement {
+	repositories {
+		maven {
+			name = 'Fabric'
+			url = 'https://maven.fabricmc.net/'
+		}
+		maven {
+			name = 'KikuGie Releases'
+			url = 'https://maven.kikugie.dev/releases'
+		}
+		mavenCentral()
+		gradlePluginPortal()
+	}
+}
+
+plugins {
+	id 'dev.kikugie.stonecutter' version '0.10.1'
+}
+
+rootProject.name = 'modid'
+
+stonecutter {
+	create(rootProject) {
+		// Unobfuscated 26.x releases (Java 25, net.fabricmc.fabric-loom)
+		version('26.3', '26.3').buildscript = 'build.unobf.gradle'
+		version('26.2', '26.2').buildscript = 'build.unobf.gradle'
+		version('26.1.2', '26.1.2').buildscript = 'build.unobf.gradle'
+
+		// Obfuscated 1.21.x releases (Java 21, net.fabricmc.fabric-loom-remap)
+		version('1.21.11', '1.21.11').buildscript = 'build.remap.gradle'
+		version('1.21.10', '1.21.10').buildscript = 'build.remap.gradle'
+		version('1.21.8', '1.21.8').buildscript = 'build.remap.gradle'
+		version('1.21.5', '1.21.5').buildscript = 'build.remap.gradle'
+		version('1.21.4', '1.21.4').buildscript = 'build.remap.gradle'
+		version('1.21.3', '1.21.3').buildscript = 'build.remap.gradle'
+		version('1.21.1', '1.21.1').buildscript = 'build.remap.gradle'
+
+		// Obfuscated 1.20.x releases (Java 21 for 1.20.6, Java 17 for <=1.20.4)
+		version('1.20.6', '1.20.6').buildscript = 'build.remap.gradle'
+		version('1.20.4', '1.20.4').buildscript = 'build.remap.gradle'
+		version('1.20.2', '1.20.2').buildscript = 'build.remap.gradle'
+		version('1.20.1', '1.20.1').buildscript = 'build.remap.gradle'
+
+		// Obfuscated 1.19.x & 1.18.2 releases (Java 17)
+		version('1.19.4', '1.19.4').buildscript = 'build.remap.gradle'
+		version('1.19.3', '1.19.3').buildscript = 'build.remap.gradle'
+		version('1.19.2', '1.19.2').buildscript = 'build.remap.gradle'
+		version('1.18.2', '1.18.2').buildscript = 'build.remap.gradle'
+
+		vcsVersion = '26.3'
+	}
+}

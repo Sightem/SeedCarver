@@ -1,0 +1,237 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mod_version:
+        description: 'Mod version override (leave blank to use mod_version from gradle.properties)'
+        required: false
+        default: ''
+        type: string
+      versions:
+        description: 'Minecraft versions to release ("all" or comma-separated list, e.g. 26.3,1.21.11,1.18.2)'
+        required: false
+        default: 'all'
+        type: string
+      draft:
+        description: 'Create releases as drafts'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: 'Mark releases as prereleases'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Resolve release metadata and target versions
+        id: meta
+        env:
+          INPUT_MOD_VERSION: ${{ inputs.mod_version }}
+          INPUT_VERSIONS: ${{ inputs.versions }}
+        run: |
+          set -euo pipefail
+
+          prop() {
+            local file="$1"
+            local key="$2"
+            awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$file"
+          }
+
+          MOD_ID="$(prop gradle.properties mod_id)"
+          DEFAULT_MOD_VERSION="$(prop gradle.properties mod_version)"
+          MOD_VERSION="${INPUT_MOD_VERSION:-$DEFAULT_MOD_VERSION}"
+          MOD_VERSION="${MOD_VERSION#v}"
+
+          if [[ -z "$MOD_ID" || -z "$MOD_VERSION" ]]; then
+            echo "::error::Could not resolve mod_id or mod_version from gradle.properties"
+            exit 1
+          fi
+
+          ALL_VERSIONS="$(ls -1 versions | sort -V)"
+          LATEST_MC="$(printf '%s\n' "$ALL_VERSIONS" | tail -n 1)"
+
+          if [[ -z "$INPUT_VERSIONS" || "$INPUT_VERSIONS" == "all" ]]; then
+            TARGET_VERSIONS="$ALL_VERSIONS"
+            BUILD_ALL="true"
+          else
+            BUILD_ALL="false"
+            TARGET_LIST=()
+            IFS=',' read -ra RAW <<< "$INPUT_VERSIONS"
+            for entry in "${RAW[@]}"; do
+              ver="$(printf '%s' "$entry" | xargs)"
+              [[ -z "$ver" ]] && continue
+              if [[ ! -f "versions/${ver}/gradle.properties" ]]; then
+                echo "::error::Unknown Minecraft version '${ver}' (no versions/${ver}/gradle.properties)"
+                exit 1
+              fi
+              TARGET_LIST+=("$ver")
+            done
+            if [[ "${#TARGET_LIST[@]}" -eq 0 ]]; then
+              echo "::error::No valid Minecraft versions specified"
+              exit 1
+            fi
+            TARGET_VERSIONS="$(printf '%s\n' "${TARGET_LIST[@]}" | sort -Vu)"
+          fi
+
+          {
+            echo "mod_id=${MOD_ID}"
+            echo "mod_version=${MOD_VERSION}"
+            echo "latest_mc=${LATEST_MC}"
+            echo "build_all=${BUILD_ALL}"
+            echo "versions<<EOF"
+            printf '%s\n' "$TARGET_VERSIONS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Mod ID: ${MOD_ID}"
+          echo "Mod version: ${MOD_VERSION}"
+          echo "Latest MC target: ${LATEST_MC}"
+          echo "Target versions:"
+          printf '  - %s\n' $TARGET_VERSIONS
+
+      - name: Build target Minecraft versions
+        env:
+          MOD_ID: ${{ steps.meta.outputs.mod_id }}
+          MOD_VERSION: ${{ steps.meta.outputs.mod_version }}
+          BUILD_ALL: ${{ steps.meta.outputs.build_all }}
+          TARGET_VERSIONS: ${{ steps.meta.outputs.versions }}
+        run: |
+          set -euo pipefail
+
+          rm -rf build/libs
+
+          if [[ "$BUILD_ALL" == "true" ]]; then
+            ./gradlew chiseledBuild --no-daemon -Dorg.gradle.jvmargs=-Xmx8G "-Pmod_version=${MOD_VERSION}"
+          else
+            TASKS=()
+            while IFS= read -r mc; do
+              [[ -z "$mc" ]] && continue
+              TASKS+=(":${mc}:buildAndCollect")
+            done <<< "$TARGET_VERSIONS"
+            ./gradlew "${TASKS[@]}" --no-daemon -Dorg.gradle.jvmargs=-Xmx8G "-Pmod_version=${MOD_VERSION}"
+          fi
+
+          while IFS= read -r mc; do
+            [[ -z "$mc" ]] && continue
+            jar="build/libs/${MOD_ID}-${MOD_VERSION}+mc${mc}.jar"
+            if [[ ! -f "$jar" ]]; then
+              echo "::error::Expected JAR not found: ${jar}"
+              exit 1
+            fi
+          done <<< "$TARGET_VERSIONS"
+
+          ls -lh build/libs/
+
+      - name: Upload built JARs
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-jars-v${{ steps.meta.outputs.mod_version }}
+          path: build/libs/*.jar
+
+      - name: Create GitHub Releases for each version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOD_ID: ${{ steps.meta.outputs.mod_id }}
+          MOD_VERSION: ${{ steps.meta.outputs.mod_version }}
+          LATEST_MC: ${{ steps.meta.outputs.latest_mc }}
+          TARGET_VERSIONS: ${{ steps.meta.outputs.versions }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+
+          prop() {
+            local file="$1"
+            local key="$2"
+            awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); gsub(/\r$/, ""); print; exit }' "$file"
+          }
+
+          {
+            echo "## Published Releases (v${MOD_VERSION})"
+            echo ""
+            echo "| Tag | Minecraft | Supported Range | Java | Artifact | SHA-256 |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          while IFS= read -r mc; do
+            [[ -z "$mc" ]] && continue
+
+            props_file="versions/${mc}/gradle.properties"
+            mc_range="$(prop "$props_file" minecraft_range)"
+            java_ver="$(prop "$props_file" java_version)"
+            loader_min="$(prop "$props_file" loader_min)"
+            fapi_ver="$(prop "$props_file" fabric_api_version)"
+
+            tag="v${MOD_VERSION}+mc${mc}"
+            jar="build/libs/${MOD_ID}-${MOD_VERSION}+mc${mc}.jar"
+            jar_name="$(basename "$jar")"
+            sha256="$(sha256sum "$jar" | awk '{print $1}')"
+            title="v${MOD_VERSION} (Minecraft ${mc})"
+
+            notes="$(cat <<EOF
+          - **Minecraft:** \`${mc_range}\` (built against \`${mc}\`)
+          - **Fabric Loader:** \`>=${loader_min}\`
+          - **Fabric API:** \`${fapi_ver}\`
+          - **Java:** \`${java_ver}+\`
+          - **SHA-256 (\`${jar_name}\`):** \`${sha256}\`
+          EOF
+          )"
+
+            flags=()
+            if [[ "$DRAFT" == "true" ]]; then
+              flags+=(--draft)
+            fi
+            if [[ "$PRERELEASE" == "true" ]]; then
+              flags+=(--prerelease)
+            fi
+            if [[ "$DRAFT" != "true" && "$PRERELEASE" != "true" ]]; then
+              if [[ "$mc" == "$LATEST_MC" ]]; then
+                flags+=(--latest)
+              else
+                flags+=(--latest=false)
+              fi
+            fi
+
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Updating existing release ${tag}"
+              gh release upload "$tag" "$jar" --clobber
+              gh release edit "$tag" --title "$title" --notes "$notes" "${flags[@]}"
+            else
+              echo "Creating release ${tag}"
+              gh release create "$tag" "$jar" \
+                --target "$GITHUB_SHA" \
+                --title "$title" \
+                --notes "$notes" \
+                "${flags[@]}"
+            fi
+
+            echo "| \`${tag}\` | \`${mc}\` | \`${mc_range}\` | ${java_ver}+ | \`${jar_name}\` | \`${sha256:0:12}\` |" >> "$GITHUB_STEP_SUMMARY"
+            sleep 1
+          done <<< "$TARGET_VERSIONS"

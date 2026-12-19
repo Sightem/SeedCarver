@@ -1,0 +1,97 @@
+plugins {
+	id 'net.fabricmc.fabric-loom'
+	id 'maven-publish'
+}
+
+def mcVer = project.property('minecraft_version') as String
+def mcRange = project.property('minecraft_range') as String
+def javaVer = Integer.parseInt(project.property('java_version') as String)
+def loaderMin = project.property('loader_min') as String
+
+group = project.property('maven_group')
+version = "${project.property('mod_version')}+mc${stonecutter.current.project}"
+
+base {
+	archivesName = project.property('mod_id') as String
+}
+
+repositories {
+	maven {
+		name = 'Seedfinding LattiCG'
+		url = 'https://nexus.seedfinding.com/repository/maven-latticg/'
+	}
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	runConfigs.all {
+		ideConfigGenerated = false
+		runDir = "../../run/${stonecutter.current.project}"
+	}
+
+	mods {
+		"modid" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${mcVer}"
+	implementation "net.fabricmc:fabric-loader:${project.property('loader_version')}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.property('fabric_api_version')}"
+
+	implementation "com.seedfinding:latticg:${project.property('latticg_version')}"
+	include "com.seedfinding:latticg:${project.property('latticg_version')}"
+}
+
+processResources {
+	def needsCountAccessor = stonecutter.eval(stonecutter.current.version, '<26.3')
+	def props = [
+			version        : project.version,
+			minecraft_range: mcRange,
+			java_version   : javaVer,
+			loader_min     : loaderMin,
+			java_compat    : "JAVA_${javaVer}",
+			extra_mixins   : needsCountAccessor ? ',\n\t\t"CountPlacementAccessor"' : ''
+	]
+	inputs.properties props
+
+	filesMatching(['fabric.mod.json', 'modid.mixins.json']) {
+		expand props
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = javaVer
+}
+
+java {
+	withSourcesJar()
+	def jv = JavaVersion.toVersion(javaVer)
+	sourceCompatibility = jv
+	targetCompatibility = jv
+}
+
+jar {
+	def projectName = rootProject.name
+	inputs.property 'projectName', projectName
+
+	exclude 'com/example/CarverProbe*.class'
+
+	def licenseFile = rootProject.file('LICENSE')
+	if (licenseFile.exists()) {
+		from(licenseFile) {
+			rename { "${it}_${projectName}" }
+		}
+	}
+}
+
+tasks.register('buildAndCollect', Copy) {
+	group = 'build'
+	dependsOn tasks.named('build')
+	from(tasks.named('jar'))
+	into(rootProject.layout.buildDirectory.dir('libs'))
+}
