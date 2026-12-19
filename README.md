@@ -40,3 +40,7 @@ All 18 mod JARs are collected into build/libs/
 ## Limitations
 
 Custom worldgen datapacks or plugins that alter vanilla carver parameters (such as Terra or Iris), niche cave hiding anti xray plugins that replace unexposed cave air with fake stone, heavily WorldEdited spawn hubs, or deep ocean spawns at very small view distances will prevent a spawn crack until you move into unmodified vanilla terrain
+
+## License
+
+Licensed under [MIT + NO CLAUDE License](LICENSE)
